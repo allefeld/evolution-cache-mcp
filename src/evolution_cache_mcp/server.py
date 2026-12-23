@@ -51,7 +51,9 @@ DB_PATH = os.path.join(ACCOUNT_PATH, "folders.db")
 # ── Body lookup ───────────────────────────────────────────────────────────────
 
 def _cur_dir(folder):
-    return os.path.join(ACCOUNT_PATH, "folders", folder.replace("/", os.sep), "cur")
+    # Evolution nests child folders as folders/<parent>/subfolders/<child>
+    return os.path.join(ACCOUNT_PATH, "folders",
+                        folder.replace("/", os.sep + "subfolders" + os.sep), "cur")
 
 # Per-run cache: maps cur_dir path → {filename: full_path}
 _cur_index: dict[str, dict[str, str]] = {}
