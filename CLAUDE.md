@@ -25,6 +25,11 @@ vars — see README.md.
   from..." and "CAUTION: this email originated from outside..." banners from
   preview/body text. It's regex-based and best-effort — it will miss banner
   wordings not yet seen.
+- `_message_text()` prefers the first non-blank plain-text part and falls back
+  to HTML converted by `_html_to_text()` (standard library only). Many real
+  messages have a plain-text part that is present but blank, so its mere
+  presence must not count. Link targets are dropped. Attached messages are
+  only used if the message itself has no text.
 
 ## Deferred features
 

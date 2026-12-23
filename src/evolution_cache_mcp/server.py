@@ -23,6 +23,7 @@ import hashlib
 import sqlite3
 import email
 from email import policy
+from html.parser import HTMLParser
 from datetime import datetime
 from typing import Any
 
@@ -91,32 +92,92 @@ def _strip_boilerplate(text: str) -> str:
         text = pattern.sub("", text)
     return text.strip()
 
+class _HTMLToText(HTMLParser):
+    """Collect the visible text of an HTML document, one line per block."""
+
+    _BLOCK = {"address", "article", "blockquote", "br", "dd", "div", "dl", "dt",
+              "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr",
+              "li", "ol", "p", "pre", "section", "table", "tr", "ul"}
+    _SKIP = {"script", "style", "title"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._out: list[str] = []
+        self._skipping: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP:
+            self._skipping = tag
+        elif tag in self._BLOCK:
+            self._out.append("\n")
+            if tag == "li":
+                self._out.append("- ")
+        elif tag in ("td", "th"):
+            self._out.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag == self._skipping:
+            self._skipping = None
+        elif tag in self._BLOCK:
+            self._out.append("\n")
+
+    def handle_data(self, data):
+        if not self._skipping:
+            # Line breaks in the source are plain whitespace in HTML
+            self._out.append(re.sub(r"\s+", " ", data))
+
+    def text(self) -> str:
+        lines = (" ".join(l.split()) for l in "".join(self._out).split("\n"))
+        return "\n".join(l for l in lines if l and l != "-")
+
+# Zero-width and other invisible characters, used as padding in newsletters
+_INVISIBLE = re.compile("[\u00ad\u034f\u200b-\u200f\u2060\ufeff]")
+
+def _html_to_text(html: str) -> str:
+    parser = _HTMLToText()
+    parser.feed(_INVISIBLE.sub("", html))
+    parser.close()
+    return parser.text()
+
+def _part_text(part) -> str:
+    try:
+        content = part.get_content()
+    except Exception:
+        raw = part.get_payload(decode=True) or b""
+        try:
+            content = raw.decode(part.get_content_charset() or "utf-8", errors="replace")
+        except LookupError:
+            content = raw.decode("utf-8", errors="replace")
+    if not isinstance(content, str):
+        return ""
+    return _html_to_text(content) if part.get_content_type() == "text/html" else content
+
+def _own_parts(msg):
+    """Like walk(), but without descending into attached messages."""
+    yield msg
+    if msg.get_content_maintype() == "multipart" and msg.is_multipart():
+        for part in msg.iter_parts():
+            yield from _own_parts(part)
+
+def _message_text(msg) -> str:
+    """Return the first non-blank plain-text part, else the first non-blank
+    HTML part as text. Attached messages only count if there is neither."""
+    if not msg.is_multipart():
+        return _part_text(msg)
+    for parts in (list(_own_parts(msg)), list(msg.walk())):
+        for content_type in ("text/plain", "text/html"):
+            for part in parts:
+                if (part.get_content_type() == content_type
+                        and "attachment" not in str(part.get("Content-Disposition", ""))):
+                    text = _part_text(part)
+                    if _INVISIBLE.sub("", text).strip():
+                        return text
+    return ""
+
 def _extract_body(filepath: str, max_lines: int = 60, offset_lines: int = 0) -> tuple[str, bool, list[str]]:
     """Return (body_text, truncated, attachment_filenames) from an RFC822 file."""
     with open(filepath, "rb") as fh:
         msg = email.message_from_binary_file(fh, policy=policy.default)
-
-    def _text(m):
-        if m.is_multipart():
-            for part in m.walk():
-                if (part.get_content_type() == "text/plain"
-                        and "attachment" not in str(part.get("Content-Disposition", ""))):
-                    try:
-                        return part.get_content()
-                    except Exception:
-                        raw = part.get_payload(decode=True)
-                        if raw:
-                            cs = part.get_content_charset() or "utf-8"
-                            return raw.decode(cs, errors="replace")
-        else:
-            try:
-                return m.get_content()
-            except Exception:
-                raw = m.get_payload(decode=True)
-                if raw:
-                    cs = m.get_content_charset() or "utf-8"
-                    return raw.decode(cs, errors="replace")
-        return ""
 
     attachments = []
     if msg.is_multipart():
@@ -126,7 +187,7 @@ def _extract_body(filepath: str, max_lines: int = 60, offset_lines: int = 0) -> 
             if filename and ("attachment" in disp or part.get_content_disposition() == "attachment"):
                 attachments.append(filename)
 
-    text = _strip_boilerplate(_text(msg))
+    text = _strip_boilerplate(_message_text(msg))
     lines = text.splitlines()
     window = lines[offset_lines:offset_lines + max_lines]
     truncated = offset_lines + max_lines < len(lines)
