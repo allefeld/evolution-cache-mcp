@@ -73,4 +73,4 @@ This installs the `evolution-cache-mcp` command, which speaks MCP over stdio.
 
 ***
 
-This software was developed by Carsten Allefeld using Claude Code as a coding agent. To the extent any copyright subsists in the code, it is released under the terms of the GNU General Public License, version 3 or later.
+This software was written by Claude Code under the direction of Carsten Allefeld. To the extent any copyright subsists in it, it is held by Carsten Allefeld and released under the terms of the GNU General Public License, version 3 or later.
